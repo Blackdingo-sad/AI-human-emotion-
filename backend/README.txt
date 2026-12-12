@@ -33,7 +33,11 @@ Example PowerShell setup:
 Full serialized nn.Module files use Python pickle and are rejected by default.
 Only set EMOTION_ALLOW_PICKLE_MODEL=1 for a trusted local checkpoint.
 
-No emotion-classifier checkpoint is currently included in this checkout. The
-notebook config names best_b0.pt, but its visible cells do not contain a save
+The current working copy has the emotion checkpoint at
+backend/models/best_b0.pt. It is excluded from Git by the *.pt ignore rule, so
+a fresh clone must receive the file separately or configure a Hugging Face
+model repository. The checkpoint is a dictionary containing a state_dict and
+metadata, not a serialized full nn.Module. The visible training notebook cells
+configure and evaluate a model, but do not include a training loop or save
 operation. The face detector's Caffe files are separate and cannot be used as
 the emotion classifier.
