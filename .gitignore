@@ -1,11 +1,15 @@
-﻿# =========================
-# Python cache
+# =========================
+# Python cache / môi trường ảo
 # =========================
 __pycache__/
 *.pyc
+.venv/
+.uv-cache/
+.uv-python/
+.freebuff/
 
 # =========================
-# DATASET (từ project của bạn)
+# DATASET (dữ liệu cục bộ, ~1,7 GB)
 # =========================
 Clean_Data/
 Data/
@@ -21,12 +25,14 @@ _no_face/
 # =========================
 # MODEL FILES
 # =========================
+# Mọi checkpoint đều bị bỏ qua; chỉ giữ checkpoint demo để clone về là chạy được
 *.pt
+!backend/models/best_b0.pt
 *.pth
 *.onnx
 
 # =========================
-# CSV (nếu không cần push)
+# CSV (báo cáo EDA sinh ra từ dataset cục bộ)
 # =========================
 *.csv
 
