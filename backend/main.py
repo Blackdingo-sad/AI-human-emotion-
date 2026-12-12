@@ -1,59 +1,79 @@
-from fastapi import FastAPI, File, UploadFile, Form
-from fastapi.responses import JSONResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-import os, cv2, base64, numpy as np, random
-from .dnn.dnn_face import load_dnn, detect_faces
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, File, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .dnn.dnn_face import detect_faces, load_dnn
 from .model_infer import classify_face
-from PIL import Image
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-frontend_dir = BASE_DIR / "frontend"
-prototxt = BASE_DIR / "backend/models/deploy.prototxt"
-caffemodel = BASE_DIR / "backend/models/res10_300x300_ssd_iter_140000.caffemodel"
+FRONTEND_DIR = BASE_DIR / "frontend"
+PROTOTXT = BASE_DIR / "backend" / "models" / "deploy.prototxt"
+CAFFEMODEL = BASE_DIR / "backend" / "models" / "res10_300x300_ssd_iter_140000.caffemodel"
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+ALLOWED_IMAGE_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
 
 app = FastAPI()
-app.mount("/static", StaticFiles(directory=frontend_dir), name="static")
+app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+face_detector = load_dnn(PROTOTXT, CAFFEMODEL)
+
 
 @app.get("/", response_class=HTMLResponse)
 def serve_index():
-    with open(BASE_DIR / "frontend/index.html", "r", encoding="utf-8") as f:
-        return f.read()
+    return (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
 
-# Load model
-net = load_dnn(prototxt, caffemodel)
 
 @app.post("/predict")
-async def predict(image_data: str = Form(...)):
-    """Nhận frame dạng base64, detect faces và trả kết quả"""
+async def predict(image: UploadFile = File(...)):
+    """Receive one uploaded image and classify the first detected face."""
     try:
-        header, data = image_data.split(",", 1)
-        img_bytes = base64.b64decode(data)
+        suffix = Path(image.filename or "").suffix.lower()
+        expected_type = ALLOWED_IMAGE_TYPES.get(suffix)
+        if expected_type is None or image.content_type != expected_type:
+            return JSONResponse(
+                {"error": "Unsupported image type. Upload a JPG, PNG, or WebP image."},
+                status_code=415,
+            )
 
-        nparr = np.frombuffer(img_bytes, np.uint8)
-        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        image_bytes = await image.read(MAX_IMAGE_BYTES + 1)
+        if len(image_bytes) > MAX_IMAGE_BYTES:
+            return JSONResponse({"error": "Image exceeds the 10 MB limit."}, status_code=413)
+        if not image_bytes:
+            return JSONResponse({"error": "Uploaded image is empty."}, status_code=400)
+
+        frame = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
-            return JSONResponse({"error": "Không thể đọc ảnh từ dữ liệu base64"}, status_code=400)
+            return JSONResponse({"error": "Could not decode image data"}, status_code=400)
 
-        boxes = detect_faces(frame, net, conf_thr=0.5)
-        conf = 0
-        emotion = "Không phát hiện khuôn mặt"
+        boxes = detect_faces(frame, face_detector, conf_thr=0.5)
+        if not boxes:
+            return JSONResponse({"face_detected": False, "emotion": None, "score": None, "bbox": None})
 
-        if boxes:
-            (x1, y1, x2, y2, conf) = boxes[0]
-            y1, x1 = max(0, y1), max(0, x1)
-            y2, x2 = min(frame.shape[0], y2), min(frame.shape[1], x2)
-            face_crop = frame[y1:y2, x1:x2]
+        x1, y1, x2, y2, _ = boxes[0]
+        height, width = frame.shape[:2]
+        x1, y1 = max(0, x1), max(0, y1)
+        x2, y2 = min(width, x2), min(height, y2)
+        face_crop = frame[y1:y2, x1:x2]
+        if face_crop.size == 0:
+            return JSONResponse({"face_detected": False, "emotion": None, "score": None, "bbox": None})
 
-            if face_crop.size > 0:
-                res = classify_face(face_crop)
-                emotion = res["label"]
-                score = res["score"]
-
+        result = classify_face(face_crop)
         return JSONResponse({
-            "score": f"{score:.2f}",
-            "emotion": emotion
+            "face_detected": True,
+            "emotion": result["label"],
+            "score": result["score"],
+            "bbox": [x1, y1, x2, y2],
         })
-
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
